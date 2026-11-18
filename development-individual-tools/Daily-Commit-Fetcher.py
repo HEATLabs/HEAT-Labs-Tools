@@ -29,7 +29,6 @@ REPOS = [
     "HEAT-Labs-Desktop-Development",
     "HEAT-Labs-Discord",
     "HEAT-Labs-Discord-Bot",
-    "HEAT-Labs-Games",
     "HEAT-Labs-Images",
     "HEAT-Labs-Images-Blogs",
     "HEAT-Labs-Images-Features",
