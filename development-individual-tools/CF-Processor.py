@@ -1,6 +1,5 @@
 import pandas as pd
 import json
-import os
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Dict, List, Any, Optional
@@ -8,14 +7,27 @@ from typing import Dict, List, Any, Optional
 # Configs
 EXCEL_FOLDER = "../../HEAT-Labs-Configs/cf-export"
 JSON_OUTPUT_PATH = "../../HEAT-Labs-Configs/cf-data.json"
-YEAR = 2025
 
 
 class DataAggregator:
-    def __init__(self, excel_folder: str, json_path: str, base_year: int = 2025):
+    MONTH_MAP = {
+        "JAN": 1,
+        "FEB": 2,
+        "MAR": 3,
+        "APR": 4,
+        "MAY": 5,
+        "JUN": 6,
+        "JUL": 7,
+        "AUG": 8,
+        "SEP": 9,
+        "OCT": 10,
+        "NOV": 11,
+        "DEC": 12,
+    }
+
+    def __init__(self, excel_folder: str, json_path: str):
         self.excel_folder = Path(excel_folder)
         self.json_path = Path(json_path)
-        self.base_year = base_year
         self.required_files = [
             "total_data_served.csv",
             "total_requests.csv",
@@ -23,37 +35,37 @@ class DataAggregator:
             "data_cached.csv",
         ]
 
-    def parse_date(self, day_str: str) -> datetime:
-        day_num, month_abbr = day_str.split()
-        day_num = int(day_num)
+    def parse_dates(
+        self, day_strs: List[str], today: Optional[datetime] = None
+    ) -> List[datetime]:
+        today = today or datetime.now()
 
-        # Map month to month numbers
-        month_map = {
-            "JAN": 1,
-            "FEB": 2,
-            "MAR": 3,
-            "APR": 4,
-            "MAY": 5,
-            "JUN": 6,
-            "JUL": 7,
-            "AUG": 8,
-            "SEP": 9,
-            "OCT": 10,
-            "NOV": 11,
-            "DEC": 12,
-        }
+        parsed = []
+        for s in day_strs:
+            day_num, month_abbr = s.split()
+            month_num = self.MONTH_MAP.get(month_abbr.upper())
+            if month_num is None:
+                raise ValueError(f"Invalid month abbreviation: {month_abbr}")
+            parsed.append((int(day_num), month_num))
 
-        month_num = month_map.get(month_abbr.upper())
-        if month_num is None:
-            raise ValueError(f"Invalid month abbreviation: {month_abbr}")
+        last_day, last_month = parsed[-1]
+        year = today.year
+        try:
+            if datetime(year, last_month, last_day) > today + timedelta(days=1):
+                year -= 1
+        except ValueError:
+            year -= 1
 
-        # Calculate year based on month
-        if month_num == 12:
-            year = self.base_year
-        else:
-            year = self.base_year + 1
+        result = [None] * len(parsed)
+        prev_month = last_month
+        for i in range(len(parsed) - 1, -1, -1):
+            day_num, month_num = parsed[i]
+            if month_num > prev_month:
+                year -= 1
+            result[i] = datetime(year, month_num, day_num)
+            prev_month = month_num
 
-        return datetime(year, month_num, day_num)
+        return result
 
     def read_csv_files(self) -> pd.DataFrame:
         unique_visitors_path = self.excel_folder / "unique_visitors.csv"
@@ -69,7 +81,7 @@ class DataAggregator:
         )
 
         # Parse dates from unique_visitors
-        df_visitors["datetime"] = df_visitors["date"].apply(self.parse_date)
+        df_visitors["datetime"] = self.parse_dates(df_visitors["date"].tolist())
         df_visitors = df_visitors.sort_values("datetime")
         df_visitors["date_iso"] = df_visitors["datetime"].dt.strftime("%Y-%m-%d")
 
@@ -78,44 +90,22 @@ class DataAggregator:
             ["date", "date_iso", "datetime", "unique_visitors"]
         ].copy()
 
-        # Read total_data_served.csv
-        total_data_path = self.excel_folder / "total_data_served.csv"
-        if total_data_path.exists():
-            df_total_data = pd.read_csv(total_data_path)
-            df_total_data["date"] = df_visitors["date"].values[: len(df_total_data)]
-            df_total_data.rename(columns={"value": "total_data_served"}, inplace=True)
+        raw_dates = pd.read_csv(unique_visitors_path)["timestamp"].values
 
-            # Merge with base dataframe
-            base_df = pd.merge(
-                base_df,
-                df_total_data[["date", "total_data_served"]],
-                on="date",
-                how="left",
-            )
+        def merge_file(
+            base: pd.DataFrame, filename: str, col_name: str
+        ) -> pd.DataFrame:
+            path = self.excel_folder / filename
+            if not path.exists():
+                return base
+            df = pd.read_csv(path)
+            df["date"] = raw_dates[: len(df)]
+            df.rename(columns={"value": col_name}, inplace=True)
+            return pd.merge(base, df[["date", col_name]], on="date", how="left")
 
-        # Read total_requests.csv
-        total_requests_path = self.excel_folder / "total_requests.csv"
-        if total_requests_path.exists():
-            df_requests = pd.read_csv(total_requests_path)
-            df_requests["date"] = df_visitors["date"].values[: len(df_requests)]
-            df_requests.rename(columns={"value": "total_requests"}, inplace=True)
-
-            # Merge with base dataframe
-            base_df = pd.merge(
-                base_df, df_requests[["date", "total_requests"]], on="date", how="left"
-            )
-
-        # Read data_cached.csv
-        data_cached_path = self.excel_folder / "data_cached.csv"
-        if data_cached_path.exists():
-            df_cached = pd.read_csv(data_cached_path)
-            df_cached["date"] = df_visitors["date"].values[: len(df_cached)]
-            df_cached.rename(columns={"value": "data_cached"}, inplace=True)
-
-            # Merge with base dataframe
-            base_df = pd.merge(
-                base_df, df_cached[["date", "data_cached"]], on="date", how="left"
-            )
+        base_df = merge_file(base_df, "total_data_served.csv", "total_data_served")
+        base_df = merge_file(base_df, "total_requests.csv", "total_requests")
+        base_df = merge_file(base_df, "data_cached.csv", "data_cached")
 
         # Fill NaN values with 0 for numerical columns
         numerical_cols = [
@@ -309,7 +299,7 @@ class DataAggregator:
 def main():
     # Initialize the aggregator
     aggregator = DataAggregator(
-        excel_folder=EXCEL_FOLDER, json_path=JSON_OUTPUT_PATH, base_year=YEAR
+        excel_folder=EXCEL_FOLDER, json_path=JSON_OUTPUT_PATH
     )
 
     # Process the data
