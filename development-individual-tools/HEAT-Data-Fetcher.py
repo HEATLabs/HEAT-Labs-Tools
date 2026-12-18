@@ -117,6 +117,42 @@ def extract_article_id_from_url(url):
     return None
 
 
+# Check whether a URL is still valid
+def is_link_valid(url):
+    if not url:
+        return False
+    headers = {"User-Agent": "Mozilla/5.0 (HEAT-Data-Fetcher link check)"}
+    try:
+        response = requests.head(url, timeout=10, allow_redirects=True, headers=headers)
+        # Some servers/CDNs don't support HEAD properly, so retry with GET
+        if response.status_code in (403, 405, 501):
+            response = requests.get(url, timeout=10, allow_redirects=True, headers=headers, stream=True)
+            response.close()
+        return response.status_code < 400
+    except requests.RequestException as e:
+        print(f"⚠️  Could not verify {url} ({e}). Keeping it to be safe.")
+        return True
+
+
+# Keep manually added news posts if their link is still valid
+def preserve_manual_news_posts(existing_news_posts, cdn_article_urls):
+    preserved = []
+    for post in existing_news_posts:
+        url = post.get("url", "")
+
+        # Already handled by the CDN index, so it's not a manual post
+        if url in cdn_article_urls:
+            continue
+
+        if is_link_valid(url):
+            print(f"✓ Keeping manual news post: {post.get('title', 'Unknown')}")
+            preserved.append(post)
+        else:
+            print(f"✗ Removing manual news post (link is dead/renamed): "
+                  f"{post.get('title', 'Unknown')} -> {url}")
+    return preserved
+
+
 def main():
     print("Starting news update process...")
 
@@ -165,6 +201,7 @@ def main():
     # Process each article from the CDN
     updated_news_posts = []
     official_guides_posts = []
+    cdn_article_urls = set()
 
     for article in articles_data.get("articles", []):
         article_id = article.get("id", "")
@@ -190,6 +227,7 @@ def main():
 
         # Get the full URL for this article
         article_url = get_article_url(article_id)
+        cdn_article_urls.add(article_url)
 
         # Check if we already have this guide (by URL)
         existing_post = None
@@ -290,6 +328,11 @@ def main():
     # Add the new official guides
     merged_guides_posts.extend(official_guides_posts)
 
+    # Keep manually added news posts if their link still works
+    print("\nChecking manually added news posts...")
+    manual_news_posts = preserve_manual_news_posts(existing_news_posts, cdn_article_urls)
+    updated_news_posts.extend(manual_news_posts)
+
     # Sort merged guides by date (newest first)
     merged_guides_posts.sort(key=lambda x: x.get("date", ""), reverse=True)
 
@@ -304,6 +347,7 @@ def main():
     print("UPDATE COMPLETE!")
     print("=" * 50)
     print(f"Total news articles: {len(updated_news_posts)}")
+    print(f"  - Manual news posts kept: {len(manual_news_posts)}")
     print(f"Total guide articles: {len(merged_guides_posts)}")
     print(f"  - Official guides: {len(official_guides_posts)}")
     print(f"  - Player-made guides: {len(merged_guides_posts) - len(official_guides_posts)}")
