@@ -40,6 +40,7 @@ def normalize_range_string(value):
     left, right = parts[0].strip(), parts[1].strip()
     return f"{left}-{right}"
 
+
 # Convert a CSV cell string into the appropriate Python type.
 def parse_cell_value(raw_value):
     if raw_value is None:
@@ -191,7 +192,9 @@ def map_tank_name_to_folder(tank_name):
         'Leopard 2K ST': 'leopard-2k-st',
         'AMX-10 RC': 'amx-10-rc',
         'M3A1 Bradley': 'm3a1-bradley',
-        'Marder 1A3': 'marder-1a3'
+        'Marder 1A3': 'marder-1a3',
+        'LOSAT': 'losat',
+        'M1 Railgun': 'm1-railgun'
     }
 
     # Check if we have a direct mapping
